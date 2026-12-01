@@ -1,0 +1,130 @@
+diff --git a/CPU/Actual-hardware/RISC-V/SiFive-HiFive-Unmatched-FU740-C000/mess/src/ptr_chase/arraygen.c b/CPU/Actual-hardware/RISC-V/SiFive-HiFive-Unmatched-FU740-C000/mess/src/ptr_chase/arraygen.c
+index 0bbb2d9..92aa860 100644
+--- a/CPU/Actual-hardware/RISC-V/SiFive-HiFive-Unmatched-FU740-C000/mess/src/ptr_chase/arraygen.c
++++ b/CPU/Actual-hardware/RISC-V/SiFive-HiFive-Unmatched-FU740-C000/mess/src/ptr_chase/arraygen.c
+@@ -53,7 +53,7 @@ struct line{
+     uint8_t pad[CACHE_LINE-8];
+ };
+ 
+-struct line *array;
++struct line *nodes;
+ uint64_t seq[ARRAY_ELEMS-1];
+ uint64_t res[ARRAY_ELEMS];
+ 
+@@ -99,14 +99,14 @@ void walk_generator(){
+ 
+     // 
+     for(uint64_t j = 0; j < ARRAY_ELEMS; j++){
+-        array[j].next = (struct line *) (res[j] * CACHE_LINE); // multiply for 64 to be 64-byte aligned accesses 
++        nodes[j].next = (struct line *) (res[j] * CACHE_LINE); // multiply for 64 to be 64-byte aligned accesses 
+     }
+ }
+ 
+ int main(int argc, char *argv[]) {
+     int r;
+     uint64_t array_bytes = ((uint64_t)ARRAY_ELEMS) * sizeof(struct line);
+-    r = posix_memalign((void **)&array, CACHE_LINE, array_bytes);
++    r = posix_memalign((void **)&nodes, CACHE_LINE, array_bytes);
+     if (r != 0) {
+       printf("Allocation of array failed, return code is %d\n",r);
+       exit(1);
+@@ -119,10 +119,10 @@ int main(int argc, char *argv[]) {
+     }
+     for (uint64_t i = 0; i < (uint64_t)ARRAY_ELEMS; ++i)
+     {
+-        outputFile << (uint64_t) array[i].next << endl;
++        outputFile << (uint64_t) nodes[i].next << endl;
+     }
+     outputFile.close();
+-    free(array);
++    free(nodes);
+     printf("Random walk file generated.\n");
+     return 0;
+ }
+diff --git a/CPU/Actual-hardware/RISC-V/SiFive-HiFive-Unmatched-FU740-C000/mess/src/ptr_chase/ptr_chase.c b/CPU/Actual-hardware/RISC-V/SiFive-HiFive-Unmatched-FU740-C000/mess/src/ptr_chase/ptr_chase.c
+index 48126f0..c1bfd54 100644
+--- a/CPU/Actual-hardware/RISC-V/SiFive-HiFive-Unmatched-FU740-C000/mess/src/ptr_chase/ptr_chase.c
++++ b/CPU/Actual-hardware/RISC-V/SiFive-HiFive-Unmatched-FU740-C000/mess/src/ptr_chase/ptr_chase.c
+@@ -38,8 +38,6 @@
+ #include <cstdint> // include this header for uint64_t
+ #include <sys/mman.h> // for mmap
+ 
+-#include "perf_helper.h"
+-
+ using namespace std;
+ 
+ #ifndef ARRAY_ELEMS
+@@ -62,20 +60,20 @@ struct line{
+ };
+ 
+ 
+-struct line *array;
++struct line *nodes;
+ 
+ 
+ int main(int argc, char *argv[]) {
+     int r;
+     uint64_t array_bytes=((uint64_t) ARRAY_ELEMS ) * CACHE_LINE; // get the size of the array in bytes (num of elements of the size of the struct)
+-    r = posix_memalign((void **)&array, CACHE_LINE, array_bytes); // allocate a space in mem to receive the amount of information calculated
++r = posix_memalign((void **)&nodes, CACHE_LINE, array_bytes); // allocate a space in mem to receive the amount of information calculated
+                                                           // aligned to cache_line size
+     
+ 
+     // array = (line *) mmap( NULL, array_bytes, PROT_READ | PROT_WRITE, MAP_SHARED| MAP_HUGETLB | MAP_ANONYMOUS, 0, 0 );
+ 
+ 
+-    if (array == MAP_FAILED) {
++    if (nodes == MAP_FAILED) {
+         printf("Allocation of array failed, return code is %d\n",r);
+         exit(1);
+     }
+@@ -87,7 +85,7 @@ int main(int argc, char *argv[]) {
+     ifstream inputFile ("array.dat");
+     if (!inputFile.is_open()) {
+         printf("Random walk file cannot be located.\n");
+-        free(array);
++        free(nodes);
+         exit(1);
+     }
+ 
+@@ -97,7 +95,7 @@ int main(int argc, char *argv[]) {
+     {
+         uint64_t tmp;
+         inputFile >> tmp;
+-        array[i].next = (struct line *) tmp;
++        nodes[i].next = (struct line *) tmp;
+     }
+ 
+     uint64_t start_cycles, start_instret, end_cycles, end_instret;
+@@ -123,16 +121,13 @@ int main(int argc, char *argv[]) {
+         // __asm__ __volatile__ ("csrr %0, mhpmcounter3" : "=r"(start_cycles));
+         // __asm__ __volatile__ ("csrr %0, mhpmcounter4" : "=r"(start_instret));
+ 
+-        setPerfCounters();
+-        initializeProfiling(counter);
+-        startProfiling();
+ 
+         // register int i asm("x0") = ITERS;
+         register uint64_t i;
+         register struct line *start; // x1 is fixed as the beginning of the array, what changes is the offset inside the array, given by x2
+         register struct line *next; // rax is the next element to be read inside the array
+         i=ITERS;
+-        start = array;
++        start = nodes;
+         next = 0; 
+         // register uint64_t next asm("x2");
+         // x2 is the next element to be read inside the array
+@@ -162,12 +157,9 @@ int main(int argc, char *argv[]) {
+         uint64_t instret = end_instret - start_instret;
+ 
+         cout << "cycles: " << cycles << "  insts: " << instret << endl;
+-        endProfiling();
+-        readProfiling(counter);
+     }
+-    readExecutionTime();
+ 
+-    free(array);
++    free(nodes);
+     printf("Done walking!\n");
+     return 0;
+ }
